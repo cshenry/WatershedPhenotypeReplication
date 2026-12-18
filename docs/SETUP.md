@@ -4,8 +4,8 @@ How to install this pipeline and reproduce the results yourself. Written to be
 followed start-to-finish, including by a coding agent working on your behalf.
 
 Things you need that are not in this repository: access to the KBase narratives
-(Step 1), two data repositories fetched at pinned commits (Step 4), and a KBase auth
-token (Step 5). Follow the steps in order. **Do not substitute newer versions of
+(Step 1), two data repositories and the genome classifier fetched in Step 4, and a
+KBase auth token (Step 5). Follow the steps in order. **Do not substitute newer versions of
 anything** — every dependency is pinned to the exact commit it was tested with, and
 unpinned installs are what broke this guide in September 2026.
 
@@ -92,10 +92,14 @@ can. **Do not** install `modelseedpy` from PyPI, and do not install KBUtilLib or
 ModelSEEDpy from a branch (`@main`). The PyPI release predates the API KBUtilLib calls,
 and a branch head is a combination nobody has tested.
 
-## Step 4 — Fetch the two data repositories (pinned)
+## Step 4 — Fetch the data KBUtilLib reads from disk
 
-KBUtilLib reads two data repositories from disk. They are not Python packages, so pip
-cannot install them. Fetch each one at its pinned commit **into the repository root,
+KBUtilLib reads two data repositories **and the ModelSEED genome classifier** from
+disk. None of them is a Python package, so pip cannot install them.
+
+### Step 4a — the two pinned data repositories
+
+Fetch each one at its pinned commit. Fetch each one at its pinned commit **into the repository root,
 next to `.venv/`**. KBUtilLib finds them by searching the directories above its own
 installed location. With the virtual environment at `./.venv` as in Step 3, that search
 reaches the repository root. (A virtual environment anywhere else, or a conda
@@ -124,6 +128,49 @@ export KBUTILLIB_ONTOLOGY_DATA_DIR="$PWD/cb_annotation_ontology_api/data"
 Both directories are listed in `.gitignore`. Do not configure them through
 `~/.kbutillib/dependencies.yaml`: at these KBUtilLib commits that file is read but
 never applied.
+
+### Step 4b — the ModelSEED genome classifier
+
+**Skip this only if you are not building models.** Model building calls KBUtilLib's
+`get_classifier()`, which chooses each genome's template (Archaea / Cyanobacteria /
+Gram-negative / Gram-positive) from a trained k-nearest-neighbour classifier. The
+classifier is two files, and they are in no pip package and no git repository — the
+pickle is 638 MiB, far over GitHub's file-size limit. ANL publishes them. From the
+repository root:
+
+```bash
+python scripts/fetch_classifier.py
+```
+
+That downloads both files into `./data/ms_classifier/`, checks their md5s, and is
+safe to re-run — it resumes an interrupted download and leaves a complete file alone.
+It takes a few minutes. `data/ms_classifier/` is listed in `.gitignore`.
+
+They land in the repository root for the same reason as Step 4a: `get_classifier()`
+finds `data/ms_classifier/` by searching the directories above KBUtilLib's installed
+location, and with the virtual environment at `./.venv` that search reaches the
+repository root. **A virtual environment anywhere else will not find them.**
+
+If you would rather fetch them by hand, they are:
+
+```bash
+mkdir -p data/ms_classifier && cd data/ms_classifier
+curl -L -O https://bioseed.mcs.anl.gov/~fliu/modelseedpy/knn_ACNP_RAST_full_01_17_2023_features.json
+curl -L -O https://bioseed.mcs.anl.gov/~fliu/modelseedpy/knn_ACNP_RAST_full_01_17_2023.pickle
+```
+
+Expected sizes and checksums, verified 2026-12-18 against the copy the published
+models were built with:
+
+| File | Bytes | md5 |
+|---|---|---|
+| `knn_ACNP_RAST_full_01_17_2023_features.json` | 1,601,367 | `30de23043ad2bf2312368fa3a689244f` |
+| `knn_ACNP_RAST_full_01_17_2023.pickle` | 669,087,746 | `6b125269835a9601634ff23957145447` |
+
+Use `curl`, not a quick Python one-liner: the host is behind Cloudflare, which answers
+**403 Forbidden** to the default `Python-urllib` User-Agent. `scripts/fetch_classifier.py`
+sets a User-Agent to get around this; a hand-written `urllib.request.urlretrieve()` will
+not, and its 403 looks like a permissions problem when it is not one.
 
 ## Step 5 — KBase token, then verify
 
@@ -154,6 +201,27 @@ print(f'OK — {n} models visible in narrative 265353')   # expect 3114
 If both lines print, you are ready. If the first one fails, look up the error in
 **Troubleshooting** below. `Invalid token` means the token is wrong or has expired; a
 permissions error means Step 1 is not done yet.
+
+**If you are going to build models, also check the classifier.** Both of its failure
+modes are silent until the first build, which is hours in. This takes a second and
+catches both:
+
+```bash
+python -c "
+import os, sklearn, numpy
+d = 'data/ms_classifier'
+for f, n in [('knn_ACNP_RAST_full_01_17_2023_features.json', 1601367),
+             ('knn_ACNP_RAST_full_01_17_2023.pickle', 669087746)]:
+    p = os.path.join(d, f)
+    assert os.path.exists(p), f'MISSING {p} — run Step 4b'
+    assert os.path.getsize(p) == n, f'WRONG SIZE {p} — re-run Step 4b'
+print(f'classifier OK: both files present; sklearn {sklearn.__version__}, numpy {numpy.__version__}')
+"
+```
+
+`sklearn` must be **1.2.0** and `numpy` must be **1.x**. If the import itself raises
+`ValueError: numpy.dtype size changed`, see Troubleshooting — the classifier cannot be
+read under NumPy 2.
 
 ---
 
@@ -251,6 +319,10 @@ what makes them comparable:
 | `TypeError: ModelSEEDBiochem.get() got an unexpected keyword argument 'path'` | ModelSEEDpy came from PyPI. Use a fresh venv and `pip install -r requirements.txt` (Step 3), then check `pip freeze` for the SHA. |
 | `FileNotFoundError: ... ModelSEEDDatabase/Biochemistry/` | Step 4 is not done, the checkout is not in the repository root, or the virtual environment is not at `./.venv`. |
 | `FileNotFoundError: ... cb_annotation_ontology_api/data/FilteredReactions.csv` | Same causes as the row above (Step 4). |
+| `Could not locate data/ms_classifier/ by walking up from ...` | Step 4b is not done. Run `python scripts/fetch_classifier.py` from the repository root. If it *is* done, the virtual environment is not at `./.venv`, so the upward search never reaches the repository root. |
+| `FileNotFoundError: ... knn_ACNP_RAST_full_01_17_2023.pickle` | `data/ms_classifier/` exists but is empty or half-populated. Re-run `python scripts/fetch_classifier.py`; it resumes. |
+| `ValueError: numpy.dtype size changed, may indicate binary incompatibility` on `import sklearn` | NumPy 2.x with scikit-learn 1.2.0. ModelSEEDpy pins scikit-learn to 1.2.0 as a lock against this classifier pickle, and 1.2.0 is built against the NumPy 1.x ABI. Nothing else in the stack caps NumPy, so an install made before `numpy<2` was added to `requirements.txt` will have NumPy 2. Fix with `pip install 'numpy<2'`, or re-run Step 3 in a fresh venv. |
+| `HTTP Error 403: Forbidden` while downloading the classifier | bioseed.mcs.anl.gov is behind Cloudflare, which rejects the default `Python-urllib` User-Agent. Use `scripts/fetch_classifier.py` or `curl`, not a hand-written `urllib` download. Not a permissions problem. |
 | `Ontology dictionaries (SSO_dictionary.json et al) not found` | `KBUTILLIB_ONTOLOGY_DATA_DIR` not exported in this shell (Step 4). |
 | `ModuleNotFoundError: No module named 'cobrakbase'` | Installed from an old `requirements.txt`. Re-run Step 3 in a fresh venv. |
 | `Token validation failed ... Invalid token` | The KBase token is wrong or expired. Make a new one (Step 5). |

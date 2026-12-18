@@ -11,3 +11,5 @@ venv/
 # pinned data checkouts fetched by docs/SETUP.md Step 4
 /ModelSEEDDatabase/
 /cb_annotation_ontology_api/
+# classifier fetched by docs/SETUP.md Step 4b (638 MiB pickle)
+/data/ms_classifier/
