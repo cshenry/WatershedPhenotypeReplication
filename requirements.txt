@@ -21,3 +21,11 @@ git+https://github.com/cshenry/ModelSEEDpy@b758b44217bca756a5e07a70e986fbdfe73dd
 git+https://github.com/cshenry/cobrakbase@68444e46fe3b68482da80798642461af2605e349#egg=cobrakbase
 cobra==0.30.0
 matplotlib>=3.8
+# NumPy must stay on 1.x. ModelSEEDpy pins scikit-learn==1.2.0 as an explicit
+# "version lock for pickle ML models" -- the genome classifier fetched in
+# docs/SETUP.md Step 4b is a scikit-learn 1.2.0 pickle. The 1.2.0 wheels are built
+# against the NumPy 1.x ABI, so under NumPy 2 even `import sklearn` dies with
+# "ValueError: numpy.dtype size changed". Nothing else here caps NumPy, so without
+# this line a fresh install resolves NumPy 2 and model building fails at the
+# classifier -- long after the install appears to have succeeded.
+numpy<2
